@@ -1,19 +1,15 @@
-
 name: Build MyNotes APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [ main, master ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
+      - name: Checkout source
         uses: actions/checkout@v4
 
       - name: Set up Java
@@ -28,23 +24,63 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Extract source archive
+      - name: Extract source.zip if uploaded
         run: |
-          unzip -o source.zip -d extracted
-          cp -r extracted/MyNotes_by_RTNA/. .
-          rm -rf extracted
+          if [ -f source.zip ]; then
+            mkdir -p /tmp/mynotes-unpacked
+            unzip -oq source.zip -d /tmp/mynotes-unpacked
+            cp -a /tmp/mynotes-unpacked/MyNotes_by_RTNA/. .
+          fi
 
-      - name: Create Android project
+      - name: Preserve app source
         run: |
-          flutter create --platforms=android --org com.rtna --project-name mynotes .
-          sed -i 's/applicationId = ".*"/applicationId = "com.rtna.mynotes"/' android/app/build.gradle.kts
-          sed -i 's/namespace = ".*"/namespace = "com.rtna.mynotes"/' android/app/build.gradle.kts
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts
+          mkdir -p /tmp/mynotes-source
+          cp -a lib assets pubspec.yaml analysis_options.yaml /tmp/mynotes-source/
+
+      - name: Generate Android project files
+        run: |
+          flutter create --platforms=android --org com.rtna --project-name mynotes --overwrite .
+
+      - name: Restore app source
+        run: |
+          cp -a /tmp/mynotes-source/lib .
+          cp -a /tmp/mynotes-source/assets .
+          cp /tmp/mynotes-source/pubspec.yaml .
+          cp /tmp/mynotes-source/analysis_options.yaml .
+
+      - name: Set Android minimum SDK to 26
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          if p.exists():
+              s = p.read_text()
+              s = s.replace("minSdk = flutter.minSdkVersion", "minSdk = 26")
+              p.write_text(s)
+          else:
+              p = Path("android/app/build.gradle")
+              s = p.read_text()
+              s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 26")
+              p.write_text(s)
+          PY
+
+      - name: Set launcher display name
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          s = s.replace('android:label="mynotes"', 'android:label="MyNotes by RTNA"')
+          p.write_text(s)
+          PY
 
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Build APK
+      - name: Generate Android launcher icon
+        run: dart run flutter_launcher_icons
+
+      - name: Build release APK
         run: flutter build apk --release
 
       - name: Rename APK
@@ -55,3 +91,4 @@ jobs:
         with:
           name: MyNotes-APK
           path: MyNotes.apk
+          if-no-files-found: error
